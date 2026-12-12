@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#171b12">
+  <title>Wayout · 3D Labyrinth</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="lcd.js"></script>
+  <script defer src="game.js"></script>
+</head>
+<body>
+  <main aria-label="Wayout 迷宫游戏">
+    <div class="lcd">
+      <div id="screen" class="screen" tabindex="-1" aria-label="游戏屏幕" aria-describedby="instructions">
+        <canvas id="pixels" width="101" height="54" aria-hidden="true"></canvas>
+        <div class="matrix" aria-hidden="true"></div>
+        <div id="controls"></div>
+      </div>
+    </div>
+    <p id="instructions" class="sr-only">Start 开始，Options 查看操作。方向键移动和转向，M 查看地图，Esc 暂停。触屏上下滑动前进或后退，左右滑动转向，轻点中央查看地图，长按暂停。</p>
+    <p id="status" class="sr-only" role="status"></p>
+  </main>
+</body>
+</html>

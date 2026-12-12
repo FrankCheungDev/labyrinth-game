@@ -1,0 +1,96 @@
+:root {
+  color-scheme: dark;
+  --ink: #315308;
+  --light: #96cd32;
+  font-family: monospace;
+}
+
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: #171b12;
+  background-image: radial-gradient(ellipse at 50% 46%, #293020, #1a1f15 58%, #151911);
+}
+main {
+  --gutter: 3vmin;
+  --pad-top: max(var(--gutter), env(safe-area-inset-top));
+  --pad-bottom: max(var(--gutter), env(safe-area-inset-bottom));
+  min-height: 100vh;
+  min-height: 100svh;
+  display: grid;
+  place-items: center;
+  padding: var(--pad-top) max(var(--gutter), env(safe-area-inset-right))
+           var(--pad-bottom) max(var(--gutter), env(safe-area-inset-left));
+}
+.lcd {
+  /* Three unaddressed dots around the active area, like the original display. */
+  width: min(100%, 856px, 152vh);
+  width: min(100%, 856px, 152svh, (100svh - var(--pad-top) - var(--pad-bottom)) * 107 / 64);
+  aspect-ratio: 107 / 64;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(125deg, #8ac421, #8bcb20 70%, #90cf20);
+  border-radius: 3px;
+  box-shadow: 0 0 60px #a6cf4012, 0 5px 28px #070b0726;
+}
+.screen {
+  position: relative;
+  width: 94.392523%;
+  /* The filmed LCD dots are slightly taller than they are wide. */
+  aspect-ratio: 101 / 58;
+  isolation: isolate;
+  background: linear-gradient(150deg, #8abf25, #88c321 48%, #87c81c);
+  outline: none;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+}
+canvas, .matrix, #controls {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+canvas {
+  display: block;
+  image-rendering: pixelated;
+}
+.matrix {
+  pointer-events: none;
+  background-image:
+    linear-gradient(to right, transparent 88%, #b7d55730 88%),
+    linear-gradient(to bottom, transparent 88%, #b7d55730 88%);
+  background-size: calc(100% / 101) calc(100% / 54);
+}
+.hit {
+  position: absolute;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  background: transparent;
+  border-radius: 0;
+  cursor: pointer;
+  outline: none;
+  touch-action: none;
+}
+.hit:focus-visible {
+  outline: 2px dashed var(--light);
+  outline-offset: -4px;
+  box-shadow: inset 0 0 0 2px var(--ink);
+}
+.hit.soft:hover { background: #bade5b19; }
+.hit.soft:active { background: #bade5b40; }
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+@media (max-width: 520px) {
+  main { --gutter: 2.4vmin; }
+}
