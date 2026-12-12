@@ -1,0 +1,18 @@
+{
+  "name": "labyrinth-game",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Wayout, a first-person maze game on a 101 × 54 pixel LCD.",
+  "license": "MIT",
+  "homepage": "https://labyrinthgame.pages.dev/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/FrankCheungDev/labyrinth-game.git"
+  },
+  "scripts": {
+    "test": "node tests/mobile-controls.cjs"
+  },
+  "devDependencies": {
+    "playwright": "1.60.0"
+  }
+}

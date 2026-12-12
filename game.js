@@ -20,6 +20,8 @@
   const exit = {x: 10, y: 6, side: 0};
   const screen = document.querySelector('#screen');
   const controls = document.querySelector('#controls');
+  const touchPad = document.querySelector('#touch-pad');
+  const mapLabel = touchPad.querySelector('[data-action="map"] span');
   const status = document.querySelector('#status');
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   const touchFirst = window.matchMedia('(pointer: coarse)').matches;
@@ -38,6 +40,8 @@
   let result = 0;
   let gesture = null;
   let longPress = 0;
+  let heldKey = null;
+  let consumedClick = false;
   let best = null;
   try {
     const saved = Number(localStorage.getItem(storageKey));
@@ -62,7 +66,11 @@
     markerVisible = true;
     clearTimeout(longPress);
     gesture = null;
+    releaseKey();
     finishMotion();
+    touchPad.parentElement.classList.toggle('with-pad', state === 'play' || state === 'map');
+    touchPad.classList.toggle('map-open', state === 'map');
+    mapLabel.textContent = state === 'map' ? '返回' : '地图';
     screen.focus({preventScroll: true});
     render();
     if (state === 'map' && !reducedMotion.matches) {
@@ -90,7 +98,7 @@
     runningSince = null;
     setState('play');
     announce(touchFirst
-      ? '迷宫开始。上下滑动前进或后退，左右滑动转向，轻点中央查看地图，长按暂停。'
+      ? '迷宫开始。按住前进或后退连续移动，点按转向。也可以滑动画面，轻点中央查看地图，长按画面暂停。'
       : '迷宫开始。方向键移动，M 查看地图，Esc 暂停。');
   }
 
@@ -109,7 +117,7 @@
     if (reducedMotion.matches) { drawMaze(); return; }
     const target = view;
     const begin = performance.now();
-    animation = {next: null};
+    animation = {queue: []};
     const duration = angleChange ? turnMs : walkMs;
     function frame(now) {
       const t = Math.max(0, Math.min(1, (now - begin) / duration));
@@ -122,9 +130,12 @@
       drawMaze();
       if (t < 1) raf = requestAnimationFrame(frame);
       else {
-        const next = animation.next;
+        const queue = animation.queue;
         animation = null;
-        if (next) move(next);
+        if (queue.length) {
+          move(queue.shift());
+          if (animation) animation.queue = queue;
+        }
       }
     }
     raf = requestAnimationFrame(frame);
@@ -153,12 +164,15 @@
     return player.x !== x || player.y !== y;
   }
 
-  function move(action) {
-    if (state !== 'play') return;
-    // Finish each small step or turn before taking one follow-up input.
+  function move(action, padTap = false) {
+    if (state !== 'play') return false;
+    // Four deliberate taps can cover one tile or a right angle. Switching
+    // direction replaces pending taps, and keyboard / swipes keep one slot.
     if (animation) {
-      animation.next = action;
-      return;
+      const queue = animation.queue;
+      if (!padTap || queue[0] !== action) queue.length = 0;
+      if (queue.length < 3) queue.push(action);
+      return true;
     }
     const from = view;
     if (action === 'left' || action === 'right') {
@@ -168,12 +182,13 @@
     } else {
       if (!walk(action === 'up' ? stepSize : -stepSize)) {
         announce(action === 'up' ? '前方是墙。' : '后方是墙。');
-        return;
+        return false;
       }
-      if (Math.floor(player.x) === exit.x && Math.floor(player.y) === exit.y) { win(); return; }
+      if (Math.floor(player.x) === exit.x && Math.floor(player.y) === exit.y) { win(); return false; }
       animate(from, 0);
     }
     announce('第 ' + (Math.floor(player.y) + 1) + ' 行，第 ' + (Math.floor(player.x) + 1) + ' 列，面向' + bearings[player.dir] + '。');
+    return true;
   }
 
   // Cast one ray per LCD column and stop at the first closed cell edge.
@@ -305,6 +320,7 @@
   const keyHelp = ['Arrows / WASD', '↑ ↓  Walk', '← →  Turn', 'M Map  Esc Pause'];
   const touchHelp = ['↑ ↓  Swipe to walk', '← →  Swipe to turn', 'Tap middle for map', 'Hold to pause'];
   const helpPages = [
+    ...(touchFirst ? [['Touch buttons', 'Hold ↑ ↓ to walk', 'Tap ← → to turn', 'Map / Pause keys']] : []),
     touchFirst ? touchHelp : keyHelp,
     touchFirst ? keyHelp : touchHelp,
     ['Find the exit', 'You are the arrow', 'on the map. Find', 'the marked door.']
@@ -374,9 +390,10 @@
     const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
     const dir = directionKeys[key];
     // Tab-focused controls keep their native Enter and Space activation.
-    if ((key === 'Enter' || key === ' ') && document.activeElement?.matches('.hit')) return;
+    if ((key === 'Enter' || key === ' ') && document.activeElement?.matches('button')) return;
     if (dir && state === 'play') {
       event.preventDefault();
+      releaseKey();
       if (!event.repeat || !animation) move(dir);
       return;
     }
@@ -394,13 +411,76 @@
     event.preventDefault();
   });
 
+  function releaseKey() {
+    if (!heldKey) return;
+    cancelAnimationFrame(heldKey.frame);
+    heldKey.button.classList.remove('pressed');
+    heldKey = null;
+  }
+
+  function cancelTouch() {
+    releaseKey();
+    if (gesture) {
+      clearTimeout(longPress);
+      gesture = null;
+      consumedClick = true;
+    }
+  }
+
+  // Repeat only while idle. A held button must never queue an extra step
+  // behind an animation, even when the player lets go halfway through it.
+  function repeatWalk(now) {
+    if (!animation && now >= heldKey.nextAt) {
+      if (!move(heldKey.button.dataset.action)) return;
+      heldKey.nextAt = now + walkMs;
+    }
+    heldKey.frame = requestAnimationFrame(repeatWalk);
+  }
+
+  touchPad.addEventListener('pointerdown', event => {
+    const button = event.target.closest('button');
+    if (!button || event.button !== 0) return;
+    cancelTouch();
+    const action = button.dataset.action;
+    if (state !== 'play' || action === 'map' || action === 'pause') return;
+    // Winning hides the pad immediately. The same finger's release can then
+    // land on the result screen and dismiss it before the score is visible.
+    consumedClick = true;
+    button.setPointerCapture(event.pointerId);
+    heldKey = {button, id: event.pointerId, nextAt: performance.now() + 350, frame: 0};
+    button.classList.add('pressed');
+    if (move(action, true) && (action === 'up' || action === 'down')) {
+      heldKey.frame = requestAnimationFrame(repeatWalk);
+    }
+  });
+  touchPad.addEventListener('pointermove', event => {
+    if (heldKey?.id !== event.pointerId) return;
+    const {left, right, top, bottom} = heldKey.button.getBoundingClientRect();
+    if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) releaseKey();
+  });
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+    touchPad.addEventListener(type, event => {
+      if (heldKey?.id === event.pointerId) releaseKey();
+    });
+  }
+  touchPad.addEventListener('contextmenu', event => event.preventDefault());
+  touchPad.addEventListener('click', event => {
+    const action = event.target.closest('button')?.dataset.action;
+    if (action === 'map') setState(state === 'map' ? 'play' : 'map');
+    else if (action === 'pause') setState('pause');
+    // Keyboard and assistive activation have no preceding pointerdown.
+    else if (action && event.detail === 0) move(action, true);
+  });
+  window.addEventListener('blur', cancelTouch);
+  window.addEventListener('resize', cancelTouch);
+
   // A swipe can start anywhere, including a tap target. Consume its synthetic
   // click so a completed gesture never triggers a second grid step.
-  let consumedClick = false;
   screen.addEventListener('pointerdown', event => {
     if (!event.isPrimary || event.button !== 0) return;
     consumedClick = false;
     if (state !== 'play') return;
+    releaseKey();
     gesture = {id: event.pointerId, x: event.clientX, y: event.clientY};
     event.target.setPointerCapture(event.pointerId);
     longPress = setTimeout(() => {

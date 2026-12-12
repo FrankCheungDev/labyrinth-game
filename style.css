@@ -94,3 +94,157 @@ canvas {
 @media (max-width: 520px) {
   main { --gutter: 2.4vmin; }
 }
+
+#touch-pad { display: none; }
+
+/* The same six buttons move from below the LCD to its sides on rotation. */
+@media (pointer: coarse) {
+  main.with-pad {
+    --key: clamp(48px, min(21vw, 9.6vh), 86px);
+    --gap: clamp(8px, 1.4vh, 14px);
+    --display-gap: clamp(16px, 4.5vh, 44px);
+    --pad-height: calc(44px + 3 * (var(--key) + var(--gap)));
+    grid-template-columns: minmax(0, 1fr);
+    align-content: center;
+    row-gap: var(--display-gap);
+  }
+  .with-pad #touch-pad {
+    display: grid;
+    grid-template-areas:
+      "map  .    pause"
+      ".    up   ."
+      "left .    right"
+      ".    down .";
+    grid-template-columns: repeat(3, var(--key));
+    grid-template-rows: 44px repeat(3, var(--key));
+    gap: var(--gap);
+    place-items: center;
+    pointer-events: none;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  #touch-pad [data-action="map"] { grid-area: map; }
+  #touch-pad [data-action="pause"] { grid-area: pause; }
+  #touch-pad [data-action="up"] { grid-area: up; }
+  #touch-pad [data-action="down"] { grid-area: down; }
+  #touch-pad [data-action="left"] { grid-area: left; }
+  #touch-pad [data-action="right"] { grid-area: right; }
+  #touch-pad.map-open button:not([data-action="map"]) { display: none; }
+  #touch-pad button {
+    --face: #374627;
+    --rim: #60743c;
+    --edge: #131b0a;
+    --cut: 4px;
+    pointer-events: auto;
+    touch-action: none;
+    cursor: pointer;
+    appearance: none;
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 100%;
+    height: var(--key);
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    color: var(--light);
+  }
+
+  /* Only the keycap is notched. The entire rectangular hit area stays active. */
+  #touch-pad button::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    --end: calc(100% - var(--cut));
+    clip-path: polygon(
+      var(--cut) 0, var(--end) 0, var(--end) var(--cut), 100% var(--cut),
+      100% var(--end), var(--end) var(--end), var(--end) 100%, var(--cut) 100%,
+      var(--cut) var(--end), 0 var(--end), 0 var(--cut), var(--cut) var(--cut)
+    );
+    background: var(--face);
+    box-shadow: inset 0 var(--cut) var(--rim), inset 0 -5px var(--edge);
+  }
+  #touch-pad svg {
+    position: relative;
+    pointer-events: none;
+    shape-rendering: crispEdges;
+    fill: currentColor;
+    width: 55%;
+    height: 55%;
+  }
+  #touch-pad [data-action="down"] svg { transform: rotate(180deg); }
+  #touch-pad [data-action="right"] svg { transform: scaleX(-1); }
+  #touch-pad .utility {
+    --face: #29351d;
+    --cut: 3px;
+    width: 88px;
+    height: 44px;
+  }
+  #touch-pad .utility svg { width: auto; height: 18px; }
+  #touch-pad:not(.map-open) [data-action="map"] svg:last-child,
+  #touch-pad.map-open [data-action="map"] svg:first-of-type { display: none; }
+  #touch-pad button:focus-visible { outline: 2px solid var(--light); outline-offset: 2px; }
+  #touch-pad button.pressed, #touch-pad .utility:active {
+    --face: var(--light);
+    --rim: #6a9b14;
+    --edge: var(--ink);
+    color: #223b05;
+  }
+  #touch-pad button.pressed svg, #touch-pad .utility:active svg { top: 2px; }
+}
+
+@media (pointer: coarse) and (orientation: portrait) {
+  /* Join the four keys into one cross, keeping its hub non-interactive. */
+  #touch-pad:not(.map-open)::before {
+    content: "";
+    grid-area: 3 / 2;
+    width: 100%;
+    height: 100%;
+    color: #29351d;
+    background: currentColor;
+    box-shadow: var(--gap) 0, calc(-1 * var(--gap)) 0, 0 var(--gap), 0 calc(-1 * var(--gap));
+  }
+  #touch-pad:not(.map-open)::after {
+    content: "";
+    grid-area: 3 / 2;
+    width: 5px;
+    height: 5px;
+    color: #141c0d;
+    background: currentColor;
+    box-shadow: -10px -10px, 0 -10px, 10px -10px, -10px 0, 10px 0, -10px 10px, 0 10px, 10px 10px;
+  }
+  .with-pad .lcd {
+    width: min(100%, 856px, (100vh - var(--pad-top) - var(--pad-bottom) - var(--pad-height) - var(--display-gap)) * 107 / 64);
+    width: min(100%, 856px, (100svh - var(--pad-top) - var(--pad-bottom) - var(--pad-height) - var(--display-gap)) * 107 / 64);
+  }
+}
+
+@media (pointer: coarse) and (orientation: landscape) {
+  main.with-pad {
+    --rail: clamp(104px, 16vw, 152px);
+    --key: clamp(50px, 17vh, 80px);
+    --gap: clamp(8px, 2.5vh, 16px);
+    grid-template-columns: var(--rail) minmax(0, 1fr) var(--rail);
+    column-gap: clamp(6px, 1.5vw, 20px);
+    max-width: 1280px;
+    margin: 0 auto;
+  }
+  .with-pad .lcd { grid-row: 1; grid-column: 2; }
+  .with-pad #touch-pad {
+    grid-row: 1;
+    grid-column: 1 / -1;
+    width: 100%;
+    grid-template-areas:
+      "map  . pause pause"
+      "up   . left  right"
+      "down . left  right";
+    grid-template-columns: var(--rail) 1fr repeat(2, calc((var(--rail) - var(--gap)) / 2));
+    grid-template-rows: 44px var(--key) var(--key);
+  }
+  #touch-pad :is([data-action="up"], [data-action="down"]) {
+    max-width: 102px;
+  }
+}

@@ -1,4 +1,4 @@
-/* All artwork is drawn on the 101 × 54 addressable-dot display. */
+/* The 101 × 54 display and the touch keys share a bitmap alphabet. */
 const lcd = (() => {
   const ctx = document.querySelector('#pixels').getContext('2d');
   ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--ink').trim();
@@ -45,19 +45,29 @@ const lcd = (() => {
   function width(str) {
     return [...str].reduce((n, ch) => n + alphabet[ch].length + 1, -1);
   }
-  function text(x, y, str, on = true) {
+  function forEachDot(x, y, str, draw) {
     for (const ch of str) {
       for (const column of alphabet[ch]) {
         for (let bit = 0; bit < 8; bit++) {
-          if (column & (1 << bit)) rect(x, y + bit, 1, 1, on);
+          if (column & (1 << bit)) draw(x, y + bit);
         }
         x++;
       }
       x++;
     }
   }
+  function text(x, y, str, on = true) {
+    forEachDot(x, y, str, (dx, dy) => rect(dx, dy, 1, 1, on));
+  }
   function center(y, str, on = true) {
     text(Math.floor((101 - width(str)) / 2), y, str, on);
+  }
+
+  // Render each key legend once, without touching the game canvas.
+  for (const path of document.querySelectorAll('#touch-pad [data-label]')) {
+    let dots = '';
+    forEachDot(0, 0, path.dataset.label, (x, y) => { dots += `M${x} ${y}h1v1h-1z`; });
+    path.setAttribute('d', dots);
   }
 
   const mascot = [
