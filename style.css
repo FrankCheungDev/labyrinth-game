@@ -79,8 +79,9 @@ canvas {
   outline-offset: -4px;
   box-shadow: inset 0 0 0 2px var(--ink);
 }
-.hit.soft:hover { background: #bade5b19; }
-.hit.soft:active { background: #bade5b40; }
+.hit:disabled { cursor: default; }
+.hit.soft:enabled:hover { background: #bade5b19; }
+.hit.soft:enabled:active { background: #bade5b40; }
 .sr-only {
   position: absolute;
   width: 1px;

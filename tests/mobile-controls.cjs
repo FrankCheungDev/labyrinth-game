@@ -199,7 +199,7 @@ async function run(browser) {
   await press('up');
   assert.equal(await state(), '通关成绩');
   assert.equal(await visibleKeys(page), 0);
-  await page.tap('.hit[aria-label="Return to title"]');
+  await page.tap('.hit[aria-label="Menu"]');
   assert.equal(await state(), 'Wayout 标题画面');
   assert.deepEqual(errors, []);
   console.log('Passed desktop, mobile layout, touch controls, gestures and reduced motion.');

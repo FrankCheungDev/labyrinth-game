@@ -10,7 +10,7 @@
     "url": "git+https://github.com/FrankCheungDev/labyrinth-game.git"
   },
   "scripts": {
-    "test": "node tests/mobile-controls.cjs"
+    "test": "node tests/mazes.cjs && node tests/maze-menu.cjs && node tests/maze-routes.cjs && node tests/mobile-controls.cjs"
   },
   "devDependencies": {
     "playwright": "1.60.0"

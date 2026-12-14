@@ -1,13 +1,17 @@
 (() => {
   'use strict';
-  // One hex digit per cell. Bits 0..3 are its north, east, south and west walls.
-  // The wall runs are traced from the overhead view in the recording.
-  const maze = [
-    '951155395153', 'a96c53ac783e', 'aa9552a93ac3', 'aac53eeaaaba',
-    'aed54112c02a', 'abd17aeebeea', '8294543b83be', 'ae817b82ac6b',
-    'abac7c2ac3d2', 'aac53bee943a', 'a857ea93abea', '8697baac6a96',
-    '87c3aaabbaab', 'a9546a846c2a', '845110011102', 'c57eeeeeeeee'
-  ].map(row => [...row].map(mask => parseInt(mask, 16)));
+  const mazeNames = ['经典', '花园', '十字路口', '回廊', '螺旋', '深渊'];
+  // The catalog is immutable. Validate each slot once and isolate any bad layout.
+  const playable = new Map();
+  MAZE_IDS.forEach((id, index) => {
+    const maze = MAZES[index];
+    try {
+      const {grid} = validateMaze(maze, index);
+      playable.set(id, {...maze, grid, index});
+    } catch (error) {
+      console.warn('Map error', error.message);
+    }
+  });
   // Clockwise from east. Keep an integer heading so four turns line up exactly.
   const bearings = [
     '东', '东南偏东', '东南', '东南偏南', '南', '西南偏南', '西南', '西南偏西',
@@ -17,7 +21,6 @@
   const stepSize = 0.25;
   const turnMs = 300;
   const walkMs = 240;
-  const exit = {x: 10, y: 6, side: 0};
   const screen = document.querySelector('#screen');
   const controls = document.querySelector('#controls');
   const touchPad = document.querySelector('#touch-pad');
@@ -25,7 +28,27 @@
   const status = document.querySelector('#status');
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   const touchFirst = window.matchMedia('(pointer: coarse)').matches;
-  const storageKey = 'wayout.bestSeconds.v1';
+  const lastMazeKey = 'wayout.lastMazeId.v1';
+  const bestKey = id => 'wayout.bestSeconds.v1' + (id === 'classic' ? '' : '.' + id);
+
+  function readStorage(key) {
+    try { return localStorage.getItem(key); } catch { return null; }
+  }
+
+  function save(key, value) {
+    try { localStorage.setItem(key, String(value)); } catch { /* Keep the in-memory value. */ }
+  }
+
+  const bestSeconds = new Map();
+  for (const id of MAZE_IDS) {
+    const raw = readStorage(bestKey(id));
+    const seconds = Number(raw);
+    if (/^\d+$/.test(raw) && Number.isSafeInteger(seconds) && seconds > 0) bestSeconds.set(id, seconds);
+  }
+  const savedId = readStorage(lastMazeKey);
+  let lastMazeId = MAZE_IDS.includes(savedId) ? savedId : 'classic';
+  let previewId;
+  let activeMaze;
   let state = 'title';
   let menuIndex = 0;
   let helpPage = 0;
@@ -38,41 +61,39 @@
   let elapsed = 0;
   let runningSince = null;
   let result = 0;
+  let newBest = false;
   let gesture = null;
   let longPress = 0;
   let heldKey = null;
+  const movementKeys = new Set();
   let consumedClick = false;
-  let best = null;
-  try {
-    const saved = Number(localStorage.getItem(storageKey));
-    if (Number.isSafeInteger(saved) && saved > 0) best = saved;
-  } catch { /* The game also works with browser storage disabled. */ }
 
   function announce(message) { status.textContent = message; }
 
-  function clockSeconds() {
-    return Math.max(1, Math.floor((elapsed + (runningSince === null ? 0 : performance.now() - runningSince)) / 1000));
+  function stopClock() {
+    if (runningSince === null) return;
+    elapsed += performance.now() - runningSince;
+    runningSince = null;
   }
 
-  function setState(next) {
-    if ((state === 'play' || state === 'map') && next !== 'play' && next !== 'map' && runningSince !== null) {
-      elapsed += performance.now() - runningSince;
-      runningSince = null;
-    }
-    if ((next === 'play' || next === 'map') && runningSince === null) runningSince = performance.now();
+  function setState(next, preview = lastMazeId) {
+    const playing = next === 'play' || next === 'map';
+    if (!playing) stopClock();
+    else if (runningSince === null) runningSince = performance.now();
+    previewId = next === 'select' || next === 'best' ? preview : null;
+    if (next === 'play' && (state === 'map' || state === 'pause')) announce(mazeNames[activeMaze.index] + '，继续游戏。');
     state = next;
     menuIndex = 0;
     clearInterval(mapTimer);
     markerVisible = true;
-    clearTimeout(longPress);
-    gesture = null;
-    releaseKey();
+    cancelTouch();
+    movementKeys.clear();
     finishMotion();
-    touchPad.parentElement.classList.toggle('with-pad', state === 'play' || state === 'map');
+    touchPad.parentElement.classList.toggle('with-pad', playing);
     touchPad.classList.toggle('map-open', state === 'map');
     mapLabel.textContent = state === 'map' ? '返回' : '地图';
-    screen.focus({preventScroll: true});
     render();
+    screen.focus({preventScroll: true});
     if (state === 'map' && !reducedMotion.matches) {
       mapTimer = setInterval(() => {
         markerVisible = !markerVisible;
@@ -92,24 +113,36 @@
     if (player) snapCamera();
   }
 
-  function start() {
-    player = {x: 4.5, y: 0.5, dir: 0};
+  function startMaze(id) {
+    const maze = playable.get(id);
+    if (!maze) {
+      setState('select', id);
+      return;
+    }
+    activeMaze = maze;
+    player = {...maze.start};
+    result = 0;
+    newBest = false;
     elapsed = 0;
     runningSince = null;
+    lastMazeId = id;
+    save(lastMazeKey, id);
     setState('play');
-    announce(touchFirst
-      ? '迷宫开始。按住前进或后退连续移动，点按转向。也可以滑动画面，轻点中央查看地图，长按画面暂停。'
-      : '迷宫开始。方向键移动，M 查看地图，Esc 暂停。');
+    announce(mazeNames[maze.index] + '迷宫开始。' + (touchFirst
+      ? '按住前进或后退连续移动，点按转向。也可以滑动画面，轻点中央查看地图，长按画面暂停。'
+      : '方向键移动，M 查看地图，Esc 暂停。'));
   }
 
   function win() {
-    result = clockSeconds();
-    if (best === null || result < best) {
-      best = result;
-      try { localStorage.setItem(storageKey, String(best)); } catch { /* Optional persistence. */ }
+    stopClock();
+    result = Math.max(1, Math.floor(elapsed / 1000));
+    const {id} = activeMaze;
+    newBest = result < (bestSeconds.get(id) ?? Infinity);
+    if (newBest) {
+      bestSeconds.set(id, result);
+      save(bestKey(id), result);
     }
     setState('result');
-    announce('找到出口！用时 ' + result + ' 秒。按回车返回标题。');
   }
 
   function animate(from, angleChange) {
@@ -144,6 +177,7 @@
   // The player's footprint is wider than one step, so it can't skip a wall.
   // Check both ends of any grid edge it straddles, including at corners.
   function canStand(x, y) {
+    const maze = activeMaze.grid;
     const radius = 0.2;
     const left = Math.floor(x - radius), right = Math.floor(x + radius);
     const top = Math.floor(y - radius), bottom = Math.floor(y + radius);
@@ -184,6 +218,7 @@
         announce(action === 'up' ? '前方是墙。' : '后方是墙。');
         return false;
       }
+      const {exit} = activeMaze;
       if (Math.floor(player.x) === exit.x && Math.floor(player.y) === exit.y) { win(); return false; }
       animate(from, 0);
     }
@@ -193,6 +228,7 @@
 
   // Cast one ray per LCD column and stop at the first closed cell edge.
   function trace(rx, ry) {
+    const {grid: maze, exit} = activeMaze;
     let x = Math.floor(view.x), y = Math.floor(view.y);
     const sx = rx < 0 ? -1 : 1, sy = ry < 0 ? -1 : 1;
     const stepX = rx === 0 ? Infinity : Math.abs(1 / rx);
@@ -250,6 +286,7 @@
   }
 
   function drawMap() {
+    const {grid: maze, exit} = activeMaze;
     const cellW = 6, cellH = 3, x0 = 14, y0 = 3;
     lcd.rect(0, 0, 101, 54);
     lcd.rect(x0 - 1, y0 - 1, maze[0].length * cellW + 3, maze.length * cellH + 3, false);
@@ -288,28 +325,38 @@
     });
     el.addEventListener('click', action);
     controls.appendChild(el);
+    return el;
   }
 
-  function softKey(label, right, action) {
+  function softKey(label, right, action, disabled = false) {
     const w = Math.max(23, lcd.width(label) + 6);
     const x = right ? 101 - w : 0;
-    lcd.rect(x, 44, w, 10);
-    lcd.text(x + Math.floor((w - lcd.width(label)) / 2), 45, label, false);
-    button(label, x, 43, w, 11, action);
+    if (!disabled) lcd.rect(x, 44, w, 10);
+    lcd.text(x + Math.floor((w - lcd.width(label)) / 2), 45, label, disabled);
+    button(label, x, 43, w, 11, action).disabled = disabled;
   }
 
   function menuItems() {
-    return state === 'pause'
-      ? [['Resume', () => setState('play')], ['Map', () => setState('map')], ['End game', () => setState('title')]]
-      : [['Controls', () => { helpPage = 0; setState('help'); }], ['Best time', () => setState('best')]];
+    return state === 'pause' ? [
+      ['Resume', () => setState('play'), '继续游戏'],
+      ['Map', () => setState('map'), '查看地图'],
+      ['End game', () => setState('title'), '结束游戏']
+    ] : [
+      ['Select maze', () => setState('select'), '选择迷宫'],
+      ['Controls', () => { helpPage = 0; setState('help'); }, '操作说明'],
+      ['Best time', () => setState('best'), '最佳用时']
+    ];
   }
 
   function drawMenu() {
     lcd.text(2, 1, state === 'pause' ? 'Paused' : 'Options');
     lcd.rect(0, 9, 101, 1);
-    menuItems().forEach(([label, action], i) => {
+    menuItems().forEach(([label, action, description], i) => {
       const y = 11 + i * 10;
-      if (i === menuIndex) lcd.rect(0, y, 101, 10);
+      if (i === menuIndex) {
+        lcd.rect(0, y, 101, 10);
+        announce((state === 'pause' ? '暂停。' : '游戏选项。') + description + '。');
+      }
       lcd.text(4, y + 1, label, i !== menuIndex);
       button(label, 0, y, 101, 10, action);
     });
@@ -331,14 +378,75 @@
     softKey(helpPage === helpPages.length - 1 ? 'Done' : 'Next', true, confirm);
   }
 
+  function timeText(seconds, best = false) {
+    if (seconds === undefined) return 'No record yet';
+    const value = seconds + ' sec';
+    if (best && lcd.width('Best ' + value) <= 97) return 'Best ' + value;
+    return lcd.width(value) <= 97 ? value : String(seconds);
+  }
+
+  function browse(delta) {
+    const index = MAZE_IDS.indexOf(previewId);
+    previewId = MAZE_IDS[(index + delta + MAZE_IDS.length) % MAZE_IDS.length];
+    screen.focus({preventScroll: true});
+    render();
+  }
+
+  function drawBrowser() {
+    const selecting = state === 'select';
+    const index = MAZE_IDS.indexOf(previewId);
+    const maze = playable.get(previewId);
+    const best = bestSeconds.get(previewId);
+    const number = n => String(n).padStart(2, '0');
+    lcd.center(1, selecting ? 'Select maze' : 'Best time');
+    lcd.center(12, number(index + 1) + '/' + number(MAZE_IDS.length) + ' Lv ' + (maze?.difficulty ?? '-'));
+    for (const delta of [-1, 1]) {
+      const right = delta === 1;
+      const label = right ? 'Next maze' : 'Previous maze';
+      lcd.text(right ? 87 : 9, 12, right ? '→' : '←');
+      button(label, right ? 77 : 0, 10, 24, 33, event => {
+        browse(delta);
+        // A keyboard-activated arrow was replaced when its page was redrawn.
+        if (event.detail === 0) controls.querySelector('[aria-label="' + label + '"]').focus({preventScroll: true});
+      });
+    }
+    lcd.center(23, maze?.name ?? 'Map error');
+    if (maze) lcd.center(34, timeText(best, true));
+    softKey('Back', false, back);
+    if (selecting) softKey('Start', true, confirm, !maze);
+    const score = best === undefined ? '暂无纪录' : '最佳用时 ' + best + ' 秒';
+    announce(mazeNames[index] + '，第 ' + (index + 1) + ' 张，共 ' + MAZE_IDS.length + ' 张。' +
+      (maze ? '难度 ' + maze.difficulty + '，' + score + '。' : '地图错误，无法开始。'));
+  }
+
+  function drawResult() {
+    const {index, name} = activeMaze;
+    const last = index === MAZE_IDS.length - 1;
+    lcd.center(1, 'Wayout!');
+    lcd.center(12, name);
+    lcd.center(23, timeText(result));
+    if (newBest) lcd.center(34, 'New best!');
+    softKey('Menu', false, back);
+    softKey(last ? 'Select' : 'Next', true, confirm);
+    announce(mazeNames[index] + '通关，用时 ' + result + ' 秒。' + (newBest ? '新纪录！' : '未打破纪录。') +
+      'Menu 返回标题，' + (last ? 'Select 选择迷宫。' : 'Next 开始下一张。'));
+  }
+
+  const screenLabels = {
+    title: 'Wayout 标题画面', play: '第一人称迷宫', map: '俯视地图，点击返回迷宫',
+    pause: '暂停菜单', options: '游戏选项', help: '操作说明',
+    result: '通关成绩', select: '选择迷宫', best: '最佳用时'
+  };
+
   function render() {
     lcd.clear();
     controls.replaceChildren();
-    screen.setAttribute('aria-label', {title:'Wayout 标题画面', play:'第一人称迷宫', map:'俯视地图，点击返回迷宫', pause:'暂停菜单', options:'游戏选项', help:'操作说明', result:'通关成绩', best:'最佳用时'}[state]);
+    screen.setAttribute('aria-label', screenLabels[state]);
     if (state === 'title') {
+      announce('Wayout 标题画面。Start 开始，Options 打开选项。');
       lcd.title();
       button('Options', 0, 40, 43, 14, () => setState('options'));
-      button('Start', 68, 40, 33, 14, start);
+      button('Start', 68, 40, 33, 14, confirm);
       button('Open options', 87, 32, 13, 8, () => setState('options'));
     } else if (state === 'play') {
       drawMaze();
@@ -356,49 +464,57 @@
     } else if (state === 'help') {
       drawHelp();
       announce(helpPages[helpPage].join('. '));
-    } else if (state === 'best') {
-      lcd.center(7, 'Best time');
-      lcd.center(24, best === null ? 'No record yet' : best + ' sec');
-      softKey('Back', false, back);
+    } else if (state === 'select' || state === 'best') {
+      drawBrowser();
     } else if (state === 'result') {
-      lcd.sprite(2, 4, ['.......##','.......##','..###..##','.#####.##','#########','.#####...','..###..##']);
-      lcd.center(16, 'Wayout!');
-      lcd.center(27, result + ' sec');
-      button('Return to title', 0, 0, 101, 54, () => setState('title'), false);
+      drawResult();
     }
   }
 
   function confirm() {
-    if (state === 'title') start();
+    if (state === 'title') startMaze(lastMazeId);
+    else if (state === 'select') startMaze(previewId);
     else if (state === 'pause' || state === 'options') menuItems()[menuIndex][1]();
     else if (state === 'help' && helpPage < helpPages.length - 1) { helpPage++; render(); }
     else if (state === 'help' || state === 'best') setState('options');
-    else if (state === 'result') setState('title');
-    else if (state === 'map') setState('play');
+    else if (state === 'result') {
+      const nextId = MAZE_IDS[activeMaze.index + 1];
+      if (nextId) startMaze(nextId);
+      else setState('select');
+    } else if (state === 'map') setState('play');
     else if (state === 'play') setState('map');
   }
   function back() {
     if (state === 'play') setState('pause');
     else if (state === 'map' || state === 'pause') setState('play');
-    else if (state === 'help' || state === 'best') setState('options');
+    else if (state === 'help' || state === 'select' || state === 'best') setState('options');
     else setState('title');
   }
 
   const directionKeys = {ArrowUp:'up', w:'up', '2':'up', ArrowDown:'down', s:'down', '8':'down', ArrowLeft:'left', a:'left', '4':'left', ArrowRight:'right', d:'right', '6':'right'};
+  const keyName = event => event.key.length === 1 ? event.key.toLowerCase() : event.key;
   document.addEventListener('keydown', event => {
     if (event.ctrlKey || event.altKey || event.metaKey || event.isComposing) return;
-    const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
+    const key = keyName(event);
     const dir = directionKeys[key];
     // Tab-focused controls keep their native Enter and Space activation.
-    if ((key === 'Enter' || key === ' ') && document.activeElement?.matches('button')) return;
+    if ((key === 'Enter' || key === ' ') && document.activeElement?.matches('button')) {
+      if (event.repeat) event.preventDefault();
+      return;
+    }
     if (dir && state === 'play') {
       event.preventDefault();
+      // OS repeats can outlive the chooser or the winning step of another run.
+      if (event.repeat && !movementKeys.has(key)) return;
+      movementKeys.add(key);
       releaseKey();
       if (!event.repeat || !animation) move(dir);
       return;
     }
     if (event.repeat) return;
-    if (dir && (state === 'options' || state === 'pause')) {
+    if ((state === 'select' || state === 'best') && (dir === 'left' || dir === 'right')) {
+      browse(dir === 'left' ? -1 : 1);
+    } else if (dir && (state === 'options' || state === 'pause')) {
       const count = menuItems().length;
       menuIndex = (menuIndex + (dir === 'up' || dir === 'left' ? -1 : 1) + count) % count;
       screen.focus({preventScroll:true});
@@ -410,6 +526,8 @@
     else return;
     event.preventDefault();
   });
+  document.addEventListener('keyup', event => movementKeys.delete(keyName(event)));
+  window.addEventListener('blur', () => movementKeys.clear());
 
   function releaseKey() {
     if (!heldKey) return;
